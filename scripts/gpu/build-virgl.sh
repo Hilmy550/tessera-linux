@@ -88,7 +88,6 @@ build_abi() {
 
   local B="$WORK/build/$abi"
   local STAGE="$WORK/stage/$abi"
-  local PREFIX="/opt/tessera-virgl"
   rm -rf "$B" "$STAGE"
   mkdir -p "$B" "$STAGE"
   echo "== VirGL $abi ($target)"
@@ -97,7 +96,7 @@ build_abi() {
   cat > "$PC" <<EOF
 #!/bin/sh
 export PKG_CONFIG_DIR=
-export PKG_CONFIG_LIBDIR="$STAGE$PREFIX/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$STAGE/lib/pkgconfig"
 exec "$HOST_PKGCONF" "\$@"
 EOF
   chmod +x "$PC"
@@ -123,20 +122,20 @@ EOF
 
   meson setup "$B/epoxy" "$WORK/src/libepoxy" \
     --cross-file "$B/android.cross" \
-    --prefix="$PREFIX" --libdir=lib --buildtype=release \
+    --prefix="$STAGE" --libdir=lib --buildtype=release \
     -Degl=yes -Dglx=no -Dx11=false -Dtests=false
-  DESTDIR="$STAGE" ninja -C "$B/epoxy" -j "$JOBS" install
+  ninja -C "$B/epoxy" -j "$JOBS" install
 
   meson setup "$B/virgl" "$WORK/src/virglrenderer" \
     --cross-file "$B/android.cross" \
-    --prefix="$PREFIX" --libdir=lib --buildtype=release \
+    --prefix="$STAGE" --libdir=lib --buildtype=release \
     -Dplatforms=egl
-  DESTDIR="$STAGE" ninja -C "$B/virgl" -j "$JOBS" install
+  ninja -C "$B/virgl" -j "$JOBS" install
 
   mkdir -p "$OUT/$abi"
-  cp "$STAGE$PREFIX/bin/virgl_test_server" "$OUT/$abi/libvirgl-server.so"
-  cp "$STAGE$PREFIX/lib/libvirglrenderer.so" "$OUT/$abi/libvirglrenderer.so"
-  cp "$STAGE$PREFIX/lib/libepoxy.so" "$OUT/$abi/libepoxy.so"
+  cp "$STAGE/bin/virgl_test_server" "$OUT/$abi/libvirgl-server.so"
+  cp "$STAGE/lib/libvirglrenderer.so" "$OUT/$abi/libvirglrenderer.so"
+  cp "$STAGE/lib/libepoxy.so" "$OUT/$abi/libepoxy.so"
   "$STRIP" --strip-unneeded "$OUT/$abi/"*.so
   ls -lh "$OUT/$abi/"
 }
