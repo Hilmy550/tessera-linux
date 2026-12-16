@@ -217,7 +217,7 @@ class BackendTest {
         val chroot = ChrootBackend(paths, "su", appUid = 10123).buildLaunch(firefox, virglSession).argv[2]
         assertTrue("export GPU_DEVICE='';" in chroot)
 
-        val prootFlatpak = ProotBackend(paths, exists = { true }).buildFlatpakLaunch(
+        val chrootFlatpak = ChrootBackend(paths, "su", appUid = 10123).buildFlatpakLaunch(
             firefox.copy(
                 flatpak = FlatpakRef(
                     app = "io.mpv.Mpv",
@@ -228,8 +228,8 @@ class BackendTest {
             ),
             virglSession,
             env,
-        )
-        assertFalse(prootFlatpak.argv.any { GpuDriver.GUEST_DIR in it })
+        ).argv[2]
+        assertTrue("export GPU_DEVICE='';" in chrootFlatpak)
     }
 
     @Test fun `GpuDriver resolves Turnip and VirGL by availability and preference`() {
