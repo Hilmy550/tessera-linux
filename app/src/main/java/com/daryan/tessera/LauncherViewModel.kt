@@ -58,8 +58,10 @@ import com.daryan.tessera.container.PackageInstall
 import com.daryan.tessera.container.PermissionManifest
 import com.daryan.tessera.container.ProcessTree
 import com.daryan.tessera.container.PhantomLimit
+import com.daryan.tessera.container.GpuBackend
 import com.daryan.tessera.container.GpuDriver
 import com.daryan.tessera.container.GpuFix
+import com.daryan.tessera.container.GpuPreference
 import com.daryan.tessera.container.PhoneAdb
 import com.daryan.tessera.container.ProotBackend
 import com.daryan.tessera.container.UsbBridge
@@ -410,7 +412,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("- PRoot binary present: ${status?.prootBinary}")
             appendLine("- Background process limit on: ${status?.phantomProcessLimit} (on means Android may kill apps in the background)")
             appendLine("- GPU: ${GpuDriver.describe(getApplication())}")
-            appendLine("- GPU driver available: ${gpuAvailable()}, acceleration on: ${_gpuEnabled.value}")
+            appendLine("- GPU driver available: ${gpuAvailable()}, active backend: ${activeGpuBackend().label}, acceleration on: ${_gpuEnabled.value}")
             appendLine()
             appendLine("## Apps in the launcher (${apps.size})")
             appendLine()
@@ -521,6 +523,19 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _gpuEnabled = MutableStateFlow(sessions.gpuEnabled())
     val gpuEnabled: StateFlow<Boolean> = _gpuEnabled
+
+    private val _gpuPreference = MutableStateFlow(sessions.gpuPreference())
+    val gpuPreference: StateFlow<GpuPreference> = _gpuPreference
+
+    fun availableGpuBackends(): List<GpuBackend> = GpuDriver.availableBackends(getApplication())
+
+    fun activeGpuBackend(): GpuBackend = GpuDriver.activeBackend(getApplication(), _gpuPreference.value)
+
+    fun setGpuPreference(preference: GpuPreference) {
+        sessions.setGpuPreference(preference)
+        _gpuPreference.value = preference
+        _gpuApps.value++
+    }
 
     private val _gpuApps = MutableStateFlow(0)
     /** Bumped when an app's own GPU switch or fixes change, so sheets re-read them. */
@@ -822,8 +837,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 container.chrootSwept = true
                 withContext(Dispatchers.IO) { ProcessTree.killSessionAsRoot(s.su, null) }
             }
-            // Unpack the GPU driver ahead of launches (after Linux is installed, or an app update).
-            if (s.prootRootfs && GpuDriver.available(getApplication())) {
+            // Unpack the Turnip GPU driver ahead of launches (after Linux is installed, or an app update).
+            if (s.prootRootfs && GpuDriver.turnipAvailable(getApplication())) {
                 withContext(Dispatchers.IO) { GpuDriver.install(getApplication(), paths.prootRootfs) }
             }
             if (s.prootRootfs && UsbBridge.available(getApplication())) {
@@ -832,7 +847,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             if (s.prootRootfs && ThemePack.bundle.available(getApplication())) {
                 withContext(Dispatchers.IO) { ThemePack.bundle.install(getApplication(), paths.prootRootfs) }
             }
-            if (_mode.value == BackendMode.CHROOT && s.su != null && s.chrootRootfs == true && GpuDriver.available(getApplication())) {
+            if (_mode.value == BackendMode.CHROOT && s.su != null && s.chrootRootfs == true && GpuDriver.turnipAvailable(getApplication())) {
                 withContext(Dispatchers.IO) { GpuDriver.installAsRoot(getApplication(), paths.chrootRootfs, s.su) }
             }
             if (_mode.value == BackendMode.CHROOT && s.su != null && s.chrootRootfs == true && ThemePack.bundle.available(getApplication())) {
@@ -840,7 +855,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             }
             // A Droidspaces container Tessera was set up in: the same driver and theme files.
             val dsRoot = droidspacesRoot(s)
-            if (dsRoot != null && s.su != null && GpuDriver.available(getApplication())) {
+            if (dsRoot != null && s.su != null && GpuDriver.turnipAvailable(getApplication())) {
                 withContext(Dispatchers.IO) { GpuDriver.installAsRoot(getApplication(), File(dsRoot), s.su) }
             }
             if (dsRoot != null && s.su != null && ThemePack.bundle.available(getApplication())) {

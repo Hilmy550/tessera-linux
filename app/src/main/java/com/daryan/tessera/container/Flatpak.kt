@@ -205,10 +205,14 @@ object Flatpak {
 
     /**
      * The environment a Flatpak app needs on top of the session's: its own folders first, and
-     * GL from the runtime's Mesa unless the session uses our GPU driver (whose own settings come
-     * from [GpuDriver.env]).
+     * GL from the runtime's Mesa unless the session uses our Turnip driver (whose own settings
+     * come from [GpuDriver.env]). VirGL sessions keep the runtime's Mesa and inherit
+     * `GALLIUM_DRIVER=virpipe` from [sessionEnv].
      */
-    fun env(ref: FlatpakRef, gpu: Boolean, sessionEnv: Map<String, String>): Map<String, String> = buildMap {
+    fun env(ref: FlatpakRef, gpu: Boolean, sessionEnv: Map<String, String>): Map<String, String> =
+        env(ref, if (gpu) GpuBackend.TURNIP else GpuBackend.NONE, sessionEnv)
+
+    fun env(ref: FlatpakRef, gpuBackend: GpuBackend, sessionEnv: Map<String, String>): Map<String, String> = buildMap {
         // What the runtime and app ask for, under what Tessera sets (the cursor, the theme).
         putAll(ref.env.filterKeys { it !in sessionEnv })
         // The app's own PATH when it sets one (AAT puts its Java there: /app/jre/bin), with the
@@ -221,16 +225,17 @@ object Flatpak {
         val home = sessionEnv["HOME"] ?: "/home/user"
         XDG_DIRS.forEach { (k, dir) -> if (k !in sessionEnv) put(k, "$home/$dir") }
         // ld.so.cache in the runtime doesn't know /app/lib (flatpak run regenerates it).
+        val useTurnip = gpuBackend == GpuBackend.TURNIP
         val gl = ref.glMount
         put(
             "LD_LIBRARY_PATH",
             listOfNotNull(
-                GpuDriver.GUEST_DIR.takeIf { gpu }?.let { "$it/lib" },
+                GpuDriver.GUEST_DIR.takeIf { useTurnip }?.let { "$it/lib" },
                 "/app/lib",
-                gl?.takeIf { !gpu }?.let { "$it/lib" },
+                gl?.takeIf { !useTurnip }?.let { "$it/lib" },
             ).joinToString(":"),
         )
-        if (!gpu && gl != null) {
+        if (!useTurnip && gl != null) {
             put("__EGL_VENDOR_LIBRARY_DIRS", "$gl/share/glvnd/egl_vendor.d")
             put("LIBGL_DRIVERS_PATH", "$gl/lib/dri")
             put("VK_ICD_FILENAMES", "")

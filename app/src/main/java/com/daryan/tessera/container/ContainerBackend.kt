@@ -41,9 +41,9 @@ data class Session(
     /** X display number, when the app has the display permission. */
     val display: Int? = null,
     val term: String = "xterm-256color",
-    /** Use the hardware graphics driver ([GpuDriver]). */
-    val gpu: Boolean = false,
-    /** Workarounds for the driver's drawing bugs, when [gpu] is on. */
+    /** Which hardware graphics driver this session uses ([GpuBackend]). */
+    val gpuBackend: GpuBackend = GpuBackend.NONE,
+    /** Workarounds for Turnip's drawing bugs, when [gpuBackend] is [GpuBackend.TURNIP]. */
     val gpuFixes: Set<GpuFix> = emptySet(),
     /** USB devices opened for a PRoot app ([UsbBridge]): guest path -> inherited fd. */
     val usbFds: Map<String, Int> = emptyMap(),
@@ -70,7 +70,10 @@ data class Session(
     val composite: Boolean = false,
     /** Web links the app opens go to Android's apps ([AndroidHandoff]) rather than to a Linux browser. */
     val androidLinks: Boolean = false,
-)
+) {
+    /** Whether hardware graphics acceleration is active. */
+    val gpu: Boolean get() = gpuBackend != GpuBackend.NONE
+}
 
 /** Host-side locations a backend needs. Built from a Context in the app, by hand in tests. */
 data class ContainerPaths(
@@ -270,7 +273,7 @@ for p in "${'$'}HOME"/.mozilla/firefox/*/ "${'$'}HOME"/.mozilla/firefox-esr/*/ "
   [ -f "${'$'}p/prefs.js" ] || continue
   u="${'$'}p/user.js"
   gpu=false
-  [ "${'$'}GALLIUM_DRIVER" = zink ] && gpu=true
+  case "${'$'}GALLIUM_DRIVER" in zink|virpipe) gpu=true ;; esac
   {
     [ -f "${'$'}u" ] && sed '/^\/\/ tessera-gpu {/,/^\/\/ } tessera-gpu/d' "${'$'}u"
     echo '// tessera-gpu { (written by Tessera at every start)'

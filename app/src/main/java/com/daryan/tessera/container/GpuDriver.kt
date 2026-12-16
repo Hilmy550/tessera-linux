@@ -9,11 +9,28 @@ import android.opengl.EGLConfig
 import android.opengl.GLES20
 import java.io.File
 
+/** Which hardware graphics path a GUI session uses. */
+enum class GpuBackend(val label: String) {
+    NONE("Software"),
+    TURNIP("Turnip + Zink"),
+    VIRGL("VirGL"),
+}
+
+/** User preference for which GPU backend to use when more than one is available. */
+enum class GpuPreference(val label: String) {
+    AUTO("Auto"),
+    TURNIP("Turnip"),
+    VIRGL("VirGL"),
+}
+
 /**
- * Hardware graphics for GUI apps on Adreno phones: our own Mesa build (scripts/gpu/build-mesa.sh)
- * with Turnip, Mesa's Vulkan driver, talking to Android's GPU device (/dev/kgsl-3d0), and Zink
- * giving OpenGL on top of it. It lives apart from the distro's Mesa, in [GUEST_DIR], and apps
- * are pointed at it through their environment ([ENV]), so turning it off is just not doing that.
+ * Hardware graphics for GUI apps:
+ * - [GpuBackend.TURNIP] on supported Adreno phones: our own Mesa build (scripts/gpu/build-mesa.sh)
+ *   with Turnip, Mesa's Vulkan driver, talking to Android's GPU device (/dev/kgsl-3d0), and Zink
+ *   giving OpenGL on top of it.
+ * - [GpuBackend.VIRGL] on MediaTek/Mali, Exynos, Tensor, and unsupported Adreno GPUs: Android-side
+ *   virglrenderer ([VirglServer]) talking to Android's native OpenGL ES / EGL driver, paired with
+ *   guest Mesa's `virpipe` driver over a Unix socket in `/tmp/.X11-unix/.virgl_test`.
  */
 object GpuDriver {
     const val GUEST_DIR = "/opt/tessera-gpu"
@@ -22,7 +39,7 @@ object GpuDriver {
     private const val TAG = "GpuDriver"
 
     /**
-     * What makes apps use it. Frames reach the X server as plain images: Termux:X11's DRI3
+     * What makes apps use Turnip + Zink. Frames reach the X server as plain images: Termux:X11's DRI3
      * hangs Mesa (see LIBGL_DRI3_DISABLE), so GLX goes through Zink's Kopper "DRI2" path and
      * Vulkan presents in software ("sw"), without SysV shared memory, which Android doesn't
      * have ("noshm": with it, presenting dies of SIGBUS). Checked on an Adreno 740: glxgears
@@ -41,19 +58,57 @@ object GpuDriver {
         "LIBGL_KOPPER_DRI2" to "1",
     )
 
-    /** What makes an app use the driver, with [fixes] for its drawing bugs. */
+    /** What makes an app use Turnip + Zink, with [fixes] for its drawing bugs. */
     fun env(fixes: Set<GpuFix>): Map<String, String> =
         ENV + ("TU_DEBUG" to (listOf("noconform") + fixes.map { it.tuDebug }).joinToString(","))
+
+    /** What makes an app use VirGL (guest Mesa virpipe talking to [VirglServer]). */
+    fun virglEnv(): Map<String, String> = mapOf(
+        "GALLIUM_DRIVER" to "virpipe",
+        "VTEST_SOCKET_NAME" to VirglServer.GUEST_SOCKET_PATH,
+    )
+
+    /** Environment for the chosen [backend]. */
+    fun env(backend: GpuBackend, fixes: Set<GpuFix> = emptySet()): Map<String, String> = when (backend) {
+        GpuBackend.TURNIP -> env(fixes)
+        GpuBackend.VIRGL -> virglEnv()
+        GpuBackend.NONE -> emptyMap()
+    }
 
     private val bundle = OptBundle(GUEST_DIR, "gpu/mesa-turnip.tgz", "gpu/VERSION", TAG)
 
     /**
-     * Whether this build carries the driver and the phone has an Adreno GPU the app can open, of
-     * a model Turnip knows. One it doesn't (an Adreno 710, #20) gets no Vulkan device, so Zink
-     * has nothing to draw with and every GL app shows a black window; software drawing works.
+     * Whether this build carries the Turnip driver and the phone has an Adreno GPU the app can
+     * open, of a model Turnip knows.
      */
-    fun available(context: Context): Boolean =
+    fun turnipAvailable(context: Context): Boolean =
         File(KGSL).canRead() && bundle.available(context) && supports(renderer(context))
+
+    /** Whether this build carries the VirGL server for Android OpenGL ES acceleration. */
+    fun virglAvailable(context: Context): Boolean = VirglServer.available(context)
+
+    /** Whether this build and phone can use hardware graphics (Turnip or VirGL). */
+    fun available(context: Context): Boolean =
+        turnipAvailable(context) || virglAvailable(context)
+
+    fun availableBackends(context: Context): List<GpuBackend> = buildList {
+        if (turnipAvailable(context)) add(GpuBackend.TURNIP)
+        if (virglAvailable(context)) add(GpuBackend.VIRGL)
+    }
+
+    fun resolveBackend(turnipReady: Boolean, virglReady: Boolean, preference: GpuPreference): GpuBackend =
+        when (preference) {
+            GpuPreference.AUTO -> when {
+                turnipReady -> GpuBackend.TURNIP
+                virglReady -> GpuBackend.VIRGL
+                else -> GpuBackend.NONE
+            }
+            GpuPreference.TURNIP -> if (turnipReady) GpuBackend.TURNIP else if (virglReady) GpuBackend.VIRGL else GpuBackend.NONE
+            GpuPreference.VIRGL -> if (virglReady) GpuBackend.VIRGL else if (turnipReady) GpuBackend.TURNIP else GpuBackend.NONE
+        }
+
+    fun activeBackend(context: Context, preference: GpuPreference = GpuPreference.AUTO): GpuBackend =
+        resolveBackend(turnipAvailable(context), virglAvailable(context), preference)
 
     /**
      * The Adreno models with 700 and 800 numbers that the bundled Mesa's Turnip has (Mesa 26.2:
@@ -71,9 +126,21 @@ object GpuDriver {
 
     /** What the diagnostics say about the GPU. */
     fun describe(context: Context): String {
-        if (!File(KGSL).canRead()) return "not an Adreno GPU (no ${KGSL.substringAfterLast('/')})"
-        val name = renderer(context) ?: return "Adreno, model unknown"
-        return if (supports(name)) name else "$name, which this build's GPU driver doesn't support yet"
+        val name = renderer(context)
+        val backends = availableBackends(context)
+        val gpuName = when {
+            name != null -> name
+            File(KGSL).canRead() -> "Adreno, model unknown"
+            else -> "GPU unknown"
+        }
+        val notes = buildList {
+            if (File(KGSL).canRead() && name != null && !supports(name)) {
+                add("Turnip doesn't support this model yet")
+            }
+            if (backends.isEmpty()) add("no hardware driver in this build")
+            else add("available: ${backends.joinToString { it.label }}")
+        }
+        return "$gpuName (${notes.joinToString("; ")})"
     }
 
     @Volatile private var cachedRenderer: String? = null
@@ -127,16 +194,30 @@ object GpuDriver {
         }
     }
 
-    /** Whether this build's driver is unpacked in [rootfs], ready to use. */
-    fun installed(context: Context, rootfs: File): Boolean = available(context) && bundle.installed(context, rootfs)
+    /** Whether Turnip's driver is unpacked in [rootfs], ready to use. */
+    fun installed(context: Context, rootfs: File): Boolean = turnipAvailable(context) && bundle.installed(context, rootfs)
 
-    /** Unpacks the driver into [rootfs]; see [OptBundle.install]. */
+    /** Whether [backend] can run in PRoot [rootfs]. */
+    fun installed(context: Context, rootfs: File, backend: GpuBackend): Boolean = when (backend) {
+        GpuBackend.TURNIP -> installed(context, rootfs)
+        GpuBackend.VIRGL -> virglAvailable(context)
+        GpuBackend.NONE -> false
+    }
+
+    /** Unpacks Turnip's driver into [rootfs]; see [OptBundle.install]. */
     fun install(context: Context, rootfs: File): Boolean = bundle.install(context, rootfs)
 
-    /** Whether this build's driver is in the chroot system; known once [installAsRoot] ran. */
-    fun installedAsRoot(context: Context): Boolean = available(context) && bundle.installedAsRoot(context)
+    /** Whether Turnip's driver is in the chroot system; known once [installAsRoot] ran. */
+    fun installedAsRoot(context: Context): Boolean = turnipAvailable(context) && bundle.installedAsRoot(context)
 
-    /** Unpacks the driver into the chroot system; see [OptBundle.installAsRoot]. */
+    /** Whether [backend] can run in a root-backed container. */
+    fun installedAsRoot(context: Context, backend: GpuBackend): Boolean = when (backend) {
+        GpuBackend.TURNIP -> installedAsRoot(context)
+        GpuBackend.VIRGL -> virglAvailable(context)
+        GpuBackend.NONE -> false
+    }
+
+    /** Unpacks Turnip's driver into the chroot system; see [OptBundle.installAsRoot]. */
     fun installAsRoot(context: Context, rootfs: File, su: String): Boolean = bundle.installAsRoot(context, rootfs, su)
 }
 

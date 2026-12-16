@@ -95,6 +95,8 @@ android {
     sourceSets.getByName("main").assets.directories.add(rootProject.file("build/x11/assets").path)
     // The GPU driver (Mesa Turnip + Zink), staged by scripts/gpu/build-mesa.sh; optional.
     sourceSets.getByName("main").assets.directories.add(rootProject.file("build/gpu/assets").path)
+    // The VirGL server (virglrenderer + libepoxy), staged by scripts/gpu/build-virgl.sh; optional.
+    sourceSets.getByName("main").jniLibs.directories.add(rootProject.file("build/virgl/jniLibs").path)
     // The USB bridge's guest half (libusb + shim), staged by scripts/usb/build-usb.sh; optional.
     sourceSets.getByName("main").assets.directories.add(rootProject.file("build/usb/assets").path)
     // The theme pack for Linux apps (adw-gtk3), staged by scripts/theme/build-theme.sh; optional.

@@ -10,6 +10,8 @@ from. `useLegacyPackaging = true` in `app/build.gradle.kts` makes Android extrac
 | `libproot.so` | the `proot` executable | — |
 | `libproot-loader.so` | loader for guests of the device's own architecture | `PROOT_LOADER` |
 | `libproot-loader32.so` | loader for 32-bit guests (arm64 and x86_64 only) | `PROOT_LOADER_32` |
+| `libvirgl-server.so` | `virgl_test_server` (`scripts/gpu/build-virgl.sh`) for VirGL GPU acceleration | — |
+| `libvirglrenderer.so`, `libepoxy.so` | VirGL rendering libraries loaded by `libvirgl-server.so` | — |
 
 They are generated, not committed (`.gitignore`). Without them the app still builds and runs,
 Setup just shows "PRoot engine" as missing.

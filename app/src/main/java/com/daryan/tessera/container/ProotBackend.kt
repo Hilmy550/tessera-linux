@@ -131,7 +131,7 @@ class ProotBackend(
             }
             // The container's fonts, which the runtime's fontconfig looks for under /run/host.
             bind("$rootfs/usr/share/fonts", "/run/host/fonts")
-            if (session.gpu) bind("$rootfs${GpuDriver.GUEST_DIR}", GpuDriver.GUEST_DIR)
+            if (session.gpuBackend == GpuBackend.TURNIP) bind("$rootfs${GpuDriver.GUEST_DIR}", GpuDriver.GUEST_DIR)
             if (exists("$rootfs${ThemePack.GUEST_DIR}")) bind("$rootfs${ThemePack.GUEST_DIR}", ThemePack.GUEST_DIR)
             p.filesystem.filter { exists(it.path) }.forEach { bind(it.path, it.mountAt) }
             add("/usr/bin/env")
@@ -240,13 +240,15 @@ internal fun guestEnv(app: PermissionManifest, session: Session): Map<String, St
         put("LIBGL_DRI3_DISABLE", "1")
         // That covers GLX only. GTK 4 apps (HandBrake) set up EGL, which takes the same path and
         // draws black; Mesa's software rasterizer presents through plain X images instead.
-        if (session.gpu) {
-            putAll(GpuDriver.env(session.gpuFixes))
-        } else {
-            put("LIBGL_ALWAYS_SOFTWARE", "1")
-            // GTK 4's default GL renderer may fail on devices without a usable EGL/GLES stack.
-            // Force its Cairo renderer for software-only sessions; GTK 3 apps ignore this setting.
-            put("GSK_RENDERER", "cairo")
+        when (session.gpuBackend) {
+            GpuBackend.TURNIP -> putAll(GpuDriver.env(session.gpuFixes))
+            GpuBackend.VIRGL -> putAll(GpuDriver.virglEnv())
+            GpuBackend.NONE -> {
+                put("LIBGL_ALWAYS_SOFTWARE", "1")
+                // GTK 4's default GL renderer may fail on devices without a usable EGL/GLES stack.
+                // Force its Cairo renderer for software-only sessions; GTK 3 apps ignore this setting.
+                put("GSK_RENDERER", "cairo")
+            }
         }
         if (session.theme) putAll(ThemeFiles.ENV)
         // "Open in Android", an app like any other to Linux (AndroidHandoff), ahead of the rest.

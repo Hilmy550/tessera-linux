@@ -76,12 +76,25 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/gpu
-          key: gpu-${{ hashFiles('scripts/gpu/**') }}
+          key: gpu-${{ hashFiles('scripts/gpu/build-mesa.sh', 'scripts/gpu/patches/**') }}
       - name: Build GPU driver
         if: steps.gpu.outputs.cache-hit != 'true'
         run: |
           sudo --preserve-env=PATH scripts/gpu/build-mesa.sh
           sudo chown -R "$(id -u):$(id -g)" build/gpu
+
+      - name: Cache VirGL server
+        id: virgl
+        uses: actions/cache@v4
+        with:
+          path: build/virgl
+          key: virgl-${{ env.NDK_VERSION }}-${{ hashFiles('scripts/gpu/build-virgl.sh', 'scripts/gpu/virgl-patches/**') }}
+      - name: Build VirGL server
+        if: steps.virgl.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends meson ninja-build pkg-config python3-yaml >/dev/null
+          scripts/gpu/build-virgl.sh
 
       - name: Cache USB bridge
         id: usb

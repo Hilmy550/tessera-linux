@@ -135,6 +135,7 @@ fun LauncherApp(vm: LauncherViewModel = viewModel()) {
     val pinned by vm.tabStore.pinned.collectAsStateWithLifecycle()
     val permissionOverrides by vm.permissionOverrides.collectAsStateWithLifecycle()
     val gpuEnabled by vm.gpuEnabled.collectAsStateWithLifecycle()
+    val gpuPreference by vm.gpuPreference.collectAsStateWithLifecycle()
     val appearance by vm.appearance.collectAsStateWithLifecycle()
     val diagnosticsEnabled by vm.diagnosticsEnabled.collectAsStateWithLifecycle()
     val gpuApps by vm.gpuApps.collectAsStateWithLifecycle()
@@ -703,6 +704,10 @@ fun LauncherApp(vm: LauncherViewModel = viewModel()) {
             onDisplaySettings = { context.startActivity(Intent().setClassName(context, "com.termux.x11.LoriePreferences")) },
             gpuEnabled = gpuEnabled.takeIf { vm.gpuAvailable() },
             onGpuEnabled = vm::setGpuEnabled,
+            gpuBackend = remember(gpuPreference) { vm.activeGpuBackend().takeIf { vm.gpuAvailable() } },
+            gpuBackendsAvailable = remember { vm.availableGpuBackends() },
+            gpuPreference = gpuPreference,
+            onGpuPreference = vm::setGpuPreference,
             appearance = appearance,
             onAppearance = vm::setAppearance,
             linuxThemes = linuxThemes,
@@ -785,6 +790,7 @@ fun LauncherApp(vm: LauncherViewModel = viewModel()) {
             onThemed = { vm.setThemed(app, it) },
             gpu = gpu,
             onGpu = { vm.setGpuFor(app, it) },
+            gpuBackend = remember(gpuPreference) { vm.activeGpuBackend() },
             fixes = fixes,
             onFix = { fix, on -> vm.setGpuFix(app, fix, on) },
             compositing = compositing,

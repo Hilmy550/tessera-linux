@@ -130,9 +130,11 @@ Tessera tells the user which of the two it is.
 | `flatpak install` of a .flatpak file fails in a terminal | It needs root and Tessera's stand-in for bubblewrap: tap the file in the Files tab instead |
 | On an Adreno 710 or another new GPU, GPU acceleration is off | The bundled Turnip driver doesn't know that GPU yet; apps draw in software. Diagnostics name the GPU |
 
-GPU acceleration is Mesa's **Turnip** (Vulkan on Adreno) plus **Zink** (OpenGL on top), and only on
-Snapdragon/Adreno phones. `LIBGL_DRI3_DISABLE=1` is set deliberately: Mesa's DRI3 path waits forever
-on a fence this X server never signals, which hangs GTK apps with a black window.
+GPU acceleration uses Mesa's **Turnip** (Vulkan on Adreno) plus **Zink** (OpenGL on top) on
+supported Snapdragon/Adreno phones, or **VirGL** (`virgl_test_server` on Android + guest Mesa
+`virpipe` over `/tmp/.X11-unix/.virgl_test`) on MediaTek/Mali, Exynos, Tensor, and unsupported
+Adreno GPUs. `LIBGL_DRI3_DISABLE=1` is set deliberately: Mesa's DRI3 path waits forever on a fence
+this X server never signals, which hangs GTK apps with a black window.
 
 ## How to help
 

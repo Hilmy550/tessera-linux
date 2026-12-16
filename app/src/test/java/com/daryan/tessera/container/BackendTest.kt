@@ -202,7 +202,42 @@ class BackendTest {
     }
 
     @Test fun `software-only GUI sessions use GTK 4 Cairo renderer`() {
-        assertEquals("cairo", guestEnv(firefox, session.copy(gpu = false))["GSK_RENDERER"])
+        assertEquals("cairo", guestEnv(firefox, session.copy(gpuBackend = GpuBackend.NONE))["GSK_RENDERER"])
+    }
+
+    @Test fun `VirGL sessions use virpipe over the shared X11 socket without KGSL`() {
+        val virglSession = session.copy(gpuBackend = GpuBackend.VIRGL)
+        val env = guestEnv(firefox, virglSession)
+        assertEquals("virpipe", env["GALLIUM_DRIVER"])
+        assertEquals(VirglServer.GUEST_SOCKET_PATH, env["VTEST_SOCKET_NAME"])
+        assertFalse("LIBGL_ALWAYS_SOFTWARE" in env)
+        assertFalse("GSK_RENDERER" in env)
+        assertFalse("VK_ICD_FILENAMES" in env)
+
+        val chroot = ChrootBackend(paths, "su", appUid = 10123).buildLaunch(firefox, virglSession).argv[2]
+        assertTrue("export GPU_DEVICE='';" in chroot)
+
+        val prootFlatpak = ProotBackend(paths, exists = { true }).buildFlatpakLaunch(
+            firefox.copy(
+                flatpak = FlatpakRef(
+                    app = "io.mpv.Mpv",
+                    appDir = "/var/lib/flatpak/app/io.mpv.Mpv/current/active/files",
+                    runtimeDir = "/var/lib/flatpak/runtime/org.freedesktop.Platform/aarch64/25.08/active/files",
+                    command = "mpv",
+                ),
+            ),
+            virglSession,
+            env,
+        )
+        assertFalse(prootFlatpak.argv.any { GpuDriver.GUEST_DIR in it })
+    }
+
+    @Test fun `GpuDriver resolves Turnip and VirGL by availability and preference`() {
+        assertEquals(GpuBackend.TURNIP, GpuDriver.resolveBackend(turnipReady = true, virglReady = true, GpuPreference.AUTO))
+        assertEquals(GpuBackend.VIRGL, GpuDriver.resolveBackend(turnipReady = false, virglReady = true, GpuPreference.AUTO))
+        assertEquals(GpuBackend.NONE, GpuDriver.resolveBackend(turnipReady = false, virglReady = false, GpuPreference.AUTO))
+        assertEquals(GpuBackend.VIRGL, GpuDriver.resolveBackend(turnipReady = true, virglReady = true, GpuPreference.VIRGL))
+        assertEquals(GpuBackend.VIRGL, GpuDriver.resolveBackend(turnipReady = false, virglReady = true, GpuPreference.TURNIP))
     }
 
     @Test fun `GUI wrapper keeps its mode separate from the window manager pid`() {

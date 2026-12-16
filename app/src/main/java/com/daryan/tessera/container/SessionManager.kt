@@ -93,6 +93,8 @@ class SessionManager(
     }
     /** Running X servers, by session id. */
     private val servers = ConcurrentHashMap<String, Process>()
+    /** Running VirGL servers for VirGL-accelerated sessions, by session id. */
+    private val virglServers = ConcurrentHashMap<String, Process>()
     /** What GUI sessions' helpers report, by session id. */
     private val windowReports = ConcurrentHashMap<String, SessionFiles>()
 
@@ -140,6 +142,18 @@ class SessionManager(
     fun gpuEnabled() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_GPU, true)
 
     fun setGpuEnabled(on: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_GPU, on).apply()
+
+    /** Preferred GPU backend when more than one is available (Turnip on Adreno vs VirGL). */
+    fun gpuPreference(): GpuPreference {
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_GPU_PREFERENCE, null)
+        return GpuPreference.entries.firstOrNull { it.name == saved } ?: GpuPreference.AUTO
+    }
+
+    fun setGpuPreference(preference: GpuPreference) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_GPU_PREFERENCE, preference.name).apply()
+
+    /** Which GPU backend this phone and build will use when GPU acceleration is on. */
+    fun activeGpuBackend(): GpuBackend = GpuDriver.activeBackend(context, gpuPreference())
 
     /** GPU acceleration for [appId]: its own switch when the user set one, else the global setting. */
     fun gpuFor(appId: String): Boolean {
@@ -193,19 +207,28 @@ class SessionManager(
         val n = generateSequence { nextId.getAndIncrement() }.first { id ->
             File(paths.cacheDir, "sessions/s$id").let { it.deleteRecursively() || !it.exists() }
         }
-        // Hardware graphics for windowed apps, when it's on and the driver is in that system.
-        val gpu = app.gui && gpuFor(app.id) && when (backend) {
-            is ProotBackend -> GpuDriver.installed(context, paths.prootRootfs)
-            is ChrootBackend -> GpuDriver.installedAsRoot(context)
-            // The container needs the GPU's device node too (hardware or GPU access on).
-            is DroidspacesBackend -> backend.hasGpuDevice && GpuDriver.installedAsRoot(context)
-            else -> false
-        }
+        // Hardware graphics for windowed apps, when it's on and the driver is ready for that engine.
+        val gpuBackend = if (app.gui && gpuFor(app.id)) {
+            val preferred = activeGpuBackend()
+            val turnipOk = when (backend) {
+                is ProotBackend -> GpuDriver.installed(context, paths.prootRootfs)
+                is ChrootBackend -> GpuDriver.installedAsRoot(context)
+                // The container needs the GPU's device node too (hardware or GPU access on).
+                is DroidspacesBackend -> backend.hasGpuDevice && GpuDriver.installedAsRoot(context)
+                else -> false
+            }
+            val virglOk = GpuDriver.virglAvailable(context)
+            when (preferred) {
+                GpuBackend.TURNIP -> if (turnipOk) GpuBackend.TURNIP else if (virglOk) GpuBackend.VIRGL else GpuBackend.NONE
+                GpuBackend.VIRGL -> if (virglOk) GpuBackend.VIRGL else GpuBackend.NONE
+                GpuBackend.NONE -> GpuBackend.NONE
+            }
+        } else GpuBackend.NONE
         val session = Session(
             id = "s$n",
             display = if (app.permissions.display) n else null,
-            gpu = gpu,
-            gpuFixes = if (gpu) gpuFixesFor(app.id) else emptySet(),
+            gpuBackend = gpuBackend,
+            gpuFixes = if (gpuBackend == GpuBackend.TURNIP) gpuFixesFor(app.id) else emptySet(),
             usbFds = if (backend is ProotBackend) usb?.fds.orEmpty() else emptyMap(),
             theme = app.gui && appearance?.forApp(app.id) != null,
             flatpak = app.gui && app.flatpak != null,
@@ -280,6 +303,9 @@ class SessionManager(
         scope.launch(Dispatchers.IO) {
             try {
                 servers[session.id] = x11.start(session)
+                if (session.gpuBackend == GpuBackend.VIRGL) {
+                    virglServers[session.id] = VirglServer.start(paths, session)
+                }
                 followWindows(session, ownTasks = !app.desktop)
                 audio?.let { launch { it.run() } }
                 mic?.let { launch { it.run() } }
@@ -314,6 +340,7 @@ class SessionManager(
                 mic?.stop()
                 // The app is gone; its session's detached daemons go with it.
                 killDetached(session.id, done = true)
+                virglServers.remove(session.id)?.destroy()
                 servers.remove(session.id)?.destroy()
                 usbDevices.remove(session.id)?.close()
                 withContext(Dispatchers.Main + NonCancellable) { x11.closeWindow(session) }
@@ -341,7 +368,7 @@ class SessionManager(
                 line.indexOf('=').takeIf { it > 0 }?.let { line.substring(0, it) to line.substring(it + 1) }
             }.toMap().filterKeys { it in FLATPAK_SHARED_ENV }
             val base = guestEnv(app, session) + shared
-            val env = base + Flatpak.env(requireNotNull(app.flatpak), session.gpu, base)
+            val env = base + Flatpak.env(requireNotNull(app.flatpak), session.gpuBackend, base)
             val spec = backend.buildFlatpakLaunch(app, session, env)
             val pid = IntArray(1)
             val fd = Pty.spawn(spec, rows = 24, cols = 80, pidOut = pid)
@@ -475,8 +502,11 @@ class SessionManager(
         when {
             s.terminal != null -> ProcessTree.killTree(s.terminal.pid)
             s.pid > 0 -> ProcessTree.killTree(s.pid)
-            // Still starting its X server: stopping the server ends the launch.
-            else -> servers.remove(id)?.destroy()
+            // Still starting its X/VirGL server: stopping the servers ends the launch.
+            else -> {
+                virglServers.remove(id)?.destroy()
+                servers.remove(id)?.destroy()
+            }
         }
         // And what detached from the tree on the way (D-Bus and accessibility-bus daemons).
         killDetached(id, done = false)
@@ -630,7 +660,7 @@ class SessionManager(
                     line.indexOf('=').takeIf { it > 0 }?.let { line.substring(0, it) to line.substring(it + 1) }
                 }.toMap().filterKeys { it in FLATPAK_SHARED_ENV }
                 val base = guestEnv(app, session) + shared
-                val spec = backend.buildFlatpakLaunch(app, session, base + Flatpak.env(ref, session.gpu, base))
+                val spec = backend.buildFlatpakLaunch(app, session, base + Flatpak.env(ref, session.gpuBackend, base))
                 val pid = IntArray(1)
                 val fd = Pty.spawn(spec, rows = 24, cols = 80, pidOut = pid)
                 launch { readOutput(sessionId, fd) }
@@ -716,6 +746,7 @@ class SessionManager(
         /** How long a restart waits for the old session to end before starting the new one anyway. */
         const val RESTART_WAIT_MS = 5_000L
         const val KEY_GPU = "gpu_acceleration"
+        const val KEY_GPU_PREFERENCE = "gpu_preference"
         const val KEY_GPU_APP = "gpu_acceleration_"
         const val KEY_GPU_FIXES = "gpu_fixes_"
         const val KEY_COMPOSITE = "composite_"

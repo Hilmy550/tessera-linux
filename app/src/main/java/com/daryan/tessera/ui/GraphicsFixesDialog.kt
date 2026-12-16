@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.daryan.tessera.container.GpuBackend
 import com.daryan.tessera.container.GpuFix
 
 private fun GpuFix.title() = when (this) {
@@ -46,6 +47,7 @@ fun GraphicsFixesDialog(
     /** Null when the phone or build has no GPU driver. */
     gpu: Boolean?,
     onGpu: (Boolean) -> Unit,
+    gpuBackend: GpuBackend = GpuBackend.TURNIP,
     fixes: Set<GpuFix>,
     onFix: (GpuFix, Boolean) -> Unit,
     /** Whether the app runs with a compositor; null where there's none to run (a desktop has its own). */
@@ -63,10 +65,17 @@ fun GraphicsFixesDialog(
                 }
                 if (themed != null && gpu != null) HorizontalDivider()
                 if (gpu != null) {
-                    FixLine("GPU acceleration", "Off draws in software: slower, but always right", gpu, enabled = true, onGpu)
-                    HorizontalDivider()
-                    GpuFix.entries.forEach { fix ->
-                        FixLine(fix.title(), fix.detail(), fix in fixes, enabled = gpu) { onFix(fix, it) }
+                    FixLine(
+                        "GPU acceleration",
+                        if (gpuBackend == GpuBackend.VIRGL) "Uses VirGL over the phone's OpenGL ES GPU. Off draws in software: slower, but always right"
+                        else "Off draws in software: slower, but always right",
+                        gpu, enabled = true, onGpu,
+                    )
+                    if (gpuBackend == GpuBackend.TURNIP) {
+                        HorizontalDivider()
+                        GpuFix.entries.forEach { fix ->
+                            FixLine(fix.title(), fix.detail(), fix in fixes, enabled = gpu) { onFix(fix, it) }
+                        }
                     }
                 }
                 if (compositing != null) {

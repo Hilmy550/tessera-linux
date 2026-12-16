@@ -76,6 +76,9 @@ class FlatpakTest {
         val gpu = Flatpak.env(ref, gpu = true, sessionEnv = session)
         assertEquals("/opt/tessera-gpu/lib:/app/lib", gpu["LD_LIBRARY_PATH"])
         assertFalse("__EGL_VENDOR_LIBRARY_DIRS" in gpu)
+        val virgl = Flatpak.env(ref, GpuBackend.VIRGL, sessionEnv = session)
+        assertEquals("/app/lib:/usr/lib/aarch64-linux-gnu/GL/default/lib", virgl["LD_LIBRARY_PATH"])
+        assertEquals("/usr/lib/aarch64-linux-gnu/GL/default/share/glvnd/egl_vendor.d", virgl["__EGL_VENDOR_LIBRARY_DIRS"])
         // The XDG base folders flatpak run sets, under the session's home, unless it set them.
         assertEquals("/home/user/.config", env["XDG_CONFIG_HOME"])
         assertEquals("/home/user/.local/share", env["XDG_DATA_HOME"])

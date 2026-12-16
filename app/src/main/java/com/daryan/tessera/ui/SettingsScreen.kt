@@ -62,6 +62,8 @@ import com.daryan.tessera.X11Input
 import com.daryan.tessera.container.Appearance
 import com.daryan.tessera.container.ColorMode
 import com.daryan.tessera.container.ConfigCatalog
+import com.daryan.tessera.container.GpuBackend
+import com.daryan.tessera.container.GpuPreference
 import com.daryan.tessera.container.LinuxTheme
 import com.daryan.tessera.container.ConfigFile
 import com.daryan.tessera.container.HostStatus
@@ -92,6 +94,10 @@ fun SettingsScreen(
     /** Null when this phone or build can't use hardware graphics. */
     gpuEnabled: Boolean?,
     onGpuEnabled: (Boolean) -> Unit,
+    gpuBackend: GpuBackend? = null,
+    gpuBackendsAvailable: List<GpuBackend> = emptyList(),
+    gpuPreference: GpuPreference = GpuPreference.AUTO,
+    onGpuPreference: (GpuPreference) -> Unit = {},
     appearance: Appearance,
     onAppearance: (Appearance) -> Unit,
     /** Imported Linux themes, and importing or removing one. */
@@ -164,11 +170,22 @@ fun SettingsScreen(
                     LauncherIcons.Monitor, "GPU acceleration",
                     when (gpuEnabled) {
                         null -> "Not available on this phone: apps draw without the GPU"
-                        true -> "Apps draw with the phone's GPU. Hold an app's icon to turn it off for that app"
+                        true -> "Apps draw with the phone's GPU (${gpuBackend?.label ?: "Hardware"}). Hold an app's icon to turn it off for that app"
                         false -> "Off: apps draw without the GPU, slower but always right"
                     },
                     action = gpuEnabled?.let { on -> { androidx.compose.material3.Switch(checked = on, onCheckedChange = onGpuEnabled) } },
                 )
+                if (gpuEnabled == true && gpuBackendsAvailable.size > 1) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        GpuPreference.entries.forEachIndexed { i, pref ->
+                            SegmentedButton(
+                                selected = gpuPreference == pref,
+                                onClick = { onGpuPreference(pref) },
+                                shape = SegmentedButtonDefaults.itemShape(i, GpuPreference.entries.size),
+                            ) { Text(pref.label, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                        }
+                    }
+                }
                 Row(Icons.Rounded.Settings, "Size and resolution", "How big Linux windows draw, and more display options", onClick = onDisplaySettings)
             }
 
