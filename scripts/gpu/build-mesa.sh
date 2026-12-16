@@ -59,7 +59,15 @@ apt-get install -y -qq --no-install-recommends \
 fi
 
 mkdir -p \$WORK/src && cd \$WORK/src
-[ -d mesa-$MESA_VERSION ] || curl -fsSL https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz | tar xJ
+if [ ! -d mesa-$MESA_VERSION ]; then
+  if ! curl -fsSL --connect-timeout 20 --retry 3 https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz | tar xJ; then
+    rm -rf mesa-$MESA_VERSION
+    curl -fsSL --connect-timeout 20 --retry 3 https://gitlab.freedesktop.org/mesa/mesa/-/archive/mesa-$MESA_VERSION/mesa-mesa-$MESA_VERSION.tar.gz -o mesa.tar.gz
+    mkdir -p mesa-$MESA_VERSION
+    tar -xzf mesa.tar.gz -C mesa-$MESA_VERSION --strip-components=1
+    rm -f mesa.tar.gz
+  fi
+fi
 cd mesa-$MESA_VERSION
 # Our fixes (scripts/gpu/patches). One a reused source tree already has is skipped; one that
 # doesn't apply stops the build, rather than shipping a driver without it.
